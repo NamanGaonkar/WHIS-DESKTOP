@@ -9,14 +9,15 @@ import {
   PerspectiveCamera,
   WebGLRenderer,
   Color,
+  FogExp2,
   AmbientLight,
   DirectionalLight,
   PointLight,
   SphereGeometry,
+  TorusGeometry,
   MeshStandardMaterial,
   MeshBasicMaterial,
   Mesh,
-  Group,
   Vector3,
   Plane,
   Raycaster,
@@ -36,26 +37,25 @@ import {
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js"
 import type { GraphData, GraphNode } from "./scanner"
 
-// Vibrant palette matching the reference image (lime, gold, cyan, purple, coral, amber)
 const CLUSTER_COLORS = [
-  0x4ade80, // Lime neon green
-  0xfacc15, // Golden yellow
-  0x38bdf8, // Electric sky blue
-  0xc084fc, // Lavender purple
-  0xf43f5e, // Coral pink/red
-  0xfb923c, // Vibrant orange
-  0x2dd4bf, // Teal turquoise
-  0xa855f7, // Deep violet
-  0x34d399, // Mint emerald
-  0xe5a93c, // Whis Gold
+  0x34d399, // Emerald mint
+  0xfbbf24, // Amber gold
+  0x38bdf8, // Sky cyan
+  0xa78bfa, // Soft violet
+  0xfb7185, // Rose coral
+  0xf97316, // Warm orange
+  0x2dd4bf, // Teal
+  0xc084fc, // Lavender
+  0x60a5fa, // Cobalt blue
+  0xe5a93c, // Whis gold
 ]
 
 const KIND_COLORS: Record<string, number> = {
-  component: 0x38bdf8, // UI: Sky blue
-  module: 0xfacc15,    // Logic: Yellow/gold
-  server: 0xf43f5e,    // Server: Coral red
-  config: 0x4ade80,    // Config: Lime green
-  type: 0xc084fc,      // Type: Purple
+  component: 0x38bdf8, // UI: Sky cyan
+  module: 0xfbbf24,    // Logic: Amber gold
+  server: 0xfb7185,    // Server: Rose coral
+  config: 0x34d399,    // Config: Emerald mint
+  type: 0xa78bfa,      // Type: Violet
 }
 
 function getClusterColor(clusterKey: string, kind?: string): number {
@@ -70,7 +70,7 @@ function getClusterColor(clusterKey: string, kind?: string): number {
   return CLUSTER_COLORS[Math.abs(hash) % CLUSTER_COLORS.length]
 }
 
-// Generate soft radial glow texture for hub auras
+// Soft radial aura texture for luminous node cores
 function createGlowTexture(hexColor: number): CanvasTexture {
   const canvas = document.createElement("canvas")
   canvas.width = 128
@@ -83,9 +83,9 @@ function createGlowTexture(hexColor: number): CanvasTexture {
     const b = Math.round(c.b * 255)
 
     const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
-    grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.85)`)
-    grad.addColorStop(0.35, `rgba(${r}, ${g}, ${b}, 0.4)`)
-    grad.addColorStop(0.7, `rgba(${r}, ${g}, ${b}, 0.1)`)
+    grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.75)`)
+    grad.addColorStop(0.28, `rgba(${r}, ${g}, ${b}, 0.28)`)
+    grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.06)`)
     grad.addColorStop(1, "rgba(0, 0, 0, 0)")
 
     ctx.fillStyle = grad
@@ -96,41 +96,48 @@ function createGlowTexture(hexColor: number): CanvasTexture {
   return texture
 }
 
-function createTextSprite(text: string, isDark: boolean): Sprite {
+// Sleek modern glassmorphic label sprite with accent dot
+function createTextSprite(text: string, accentHex: number, isDark: boolean): Sprite {
   const canvas = document.createElement("canvas")
   canvas.width = 512
-  canvas.height = 128
+  canvas.height = 96
   const ctx = canvas.getContext("2d")
   if (ctx) {
-    ctx.clearRect(0, 0, 512, 128)
-    const labelText = text.length > 22 ? `${text.slice(0, 20)}…` : text
+    ctx.clearRect(0, 0, 512, 96)
+    const labelText = text.length > 24 ? `${text.slice(0, 22)}…` : text
 
-    ctx.font = "bold 32px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+    ctx.font = "600 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
     const metrics = ctx.measureText(labelText)
-    const badgeW = Math.min(480, Math.max(160, metrics.width + 56))
-    const badgeH = 70
+    const dotSpace = 24
+    const badgeW = Math.min(484, Math.max(130, metrics.width + 44 + dotSpace))
+    const badgeH = 54
     const badgeX = (512 - badgeW) / 2
-    const badgeY = (128 - badgeH) / 2
-    const r = 20
+    const badgeY = (96 - badgeH) / 2
+    const r = 14
 
-    // High contrast rounded pill badge background
     ctx.beginPath()
     if (typeof (ctx as any).roundRect === "function") {
       ;(ctx as any).roundRect(badgeX, badgeY, badgeW, badgeH, r)
     } else {
       ctx.rect(badgeX, badgeY, badgeW, badgeH)
     }
-    ctx.fillStyle = isDark ? "rgba(18, 14, 10, 0.92)" : "rgba(255, 255, 255, 0.96)"
+    ctx.fillStyle = isDark ? "rgba(12, 10, 8, 0.84)" : "rgba(255, 255, 255, 0.92)"
     ctx.fill()
-    ctx.lineWidth = 3
-    ctx.strokeStyle = isDark ? "rgba(229, 169, 60, 0.75)" : "rgba(180, 83, 9, 0.65)"
+    ctx.lineWidth = 2
+    ctx.strokeStyle = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(20, 14, 6, 0.14)"
     ctx.stroke()
 
-    // High contrast crisp text
-    ctx.textAlign = "center"
+    // Accent dot on left side of badge
+    const c = new Color(accentHex)
+    ctx.beginPath()
+    ctx.arc(badgeX + 20, 48, 6, 0, Math.PI * 2)
+    ctx.fillStyle = `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`
+    ctx.fill()
+
+    ctx.textAlign = "left"
     ctx.textBaseline = "middle"
-    ctx.fillStyle = isDark ? "#ffffff" : "#140e06"
-    ctx.fillText(labelText, 256, 64)
+    ctx.fillStyle = isDark ? "#f5f0e8" : "#18120c"
+    ctx.fillText(labelText, badgeX + 36, 49)
   }
 
   const texture = new CanvasTexture(canvas)
@@ -138,12 +145,12 @@ function createTextSprite(text: string, isDark: boolean): Sprite {
   const spriteMat = new SpriteMaterial({
     map: texture,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.94,
     depthWrite: false,
     depthTest: false,
   })
   const sprite = new Sprite(spriteMat)
-  sprite.scale.set(24, 6, 1)
+  sprite.scale.set(18, 3.4, 1)
   return sprite
 }
 
@@ -160,28 +167,26 @@ interface SimNode {
   data: GraphNode["data"]
 }
 
-// 3D Organic Clustered Force Layout Simulation (matching reference image)
+// Balanced 3D Clustered Force Layout with anti-overlap spacing and exact centering
 function simulate3DForceLayout(
   nodes: GraphNode[],
   edges: { data: { source: string; target: string } }[],
-  iterations = 100,
+  iterations = 140,
 ): Map<string, Vector3> {
   const simNodes: SimNode[] = []
   const nodeMap = new Map<string, SimNode>()
 
-  // Cluster grouping by directory / package
-  const clusterAnchors = new Map<string, Vector3>()
   const clusterCounts = new Map<string, number>()
-
   for (const n of nodes) {
-    const dir = n.data.directory || n.data.kind || "root"
+    const dir = n.data.package || n.data.kind || "root"
     clusterCounts.set(dir, (clusterCounts.get(dir) || 0) + 1)
   }
 
-  // Position cluster centers in a 3D sphere
+  // Distribute cluster anchors on a balanced Fibonacci sphere
   const clusterNames = Array.from(clusterCounts.keys())
-  const clusterRadius = Math.max(90, Math.min(240, nodes.length * 2.8))
-  const phi = Math.PI * (3 - Math.sqrt(5)) // Golden angle
+  const clusterAnchors = new Map<string, Vector3>()
+  const clusterRadius = Math.max(70, Math.min(185, Math.sqrt(nodes.length) * 13))
+  const phi = Math.PI * (3 - Math.sqrt(5))
 
   clusterNames.forEach((cluster, idx) => {
     const y = 1 - (idx / Math.max(1, clusterNames.length - 1)) * 2
@@ -191,17 +196,16 @@ function simulate3DForceLayout(
       cluster,
       new Vector3(
         Math.cos(theta) * rAtY * clusterRadius,
-        y * clusterRadius * 0.75,
+        y * clusterRadius * 0.85,
         Math.sin(theta) * rAtY * clusterRadius,
       ),
     )
   })
 
-  // Initialize node positions near cluster anchors with radial jitter
   for (const n of nodes) {
-    const cluster = n.data.directory || n.data.kind || "root"
+    const cluster = n.data.package || n.data.kind || "root"
     const anchor = clusterAnchors.get(cluster) || new Vector3()
-    const jitter = 35
+    const jitter = 28
 
     const simNode: SimNode = {
       id: n.data.id,
@@ -219,7 +223,6 @@ function simulate3DForceLayout(
     nodeMap.set(simNode.id, simNode)
   }
 
-  // Pre-filter valid edge pairs
   const validEdges: [SimNode, SimNode][] = []
   for (const e of edges) {
     const s = nodeMap.get(e.data.source)
@@ -229,14 +232,13 @@ function simulate3DForceLayout(
     }
   }
 
-  // Run 3D Force Simulation Loop
-  const kRepulsion = 1400
-  const kSpring = 0.05
-  const restLength = 45
+  const kRepulsion = 2400
+  const kSpring = 0.032
+  const baseRestLength = 46
   let temp = 1.0
 
   for (let step = 0; step < iterations; step++) {
-    // 1. Repulsion between all nodes (Coulomb)
+    // 1. Repulsion between nodes with minimum separation floor
     for (let i = 0; i < simNodes.length; i++) {
       const a = simNodes[i]
       for (let j = i + 1; j < simNodes.length; j++) {
@@ -244,9 +246,9 @@ function simulate3DForceLayout(
         const dx = a.x - b.x
         const dy = a.y - b.y
         const dz = a.z - b.z
-        const distSq = dx * dx + dy * dy + dz * dz + 4.0
+        const distSq = dx * dx + dy * dy + dz * dz + 16.0
         const dist = Math.sqrt(distSq)
-        if (dist > 300) continue
+        if (dist > 340) continue
 
         const force = (kRepulsion / distSq) * temp
         const fx = (dx / dist) * force
@@ -262,13 +264,14 @@ function simulate3DForceLayout(
       }
     }
 
-    // 2. Spring attraction along edges (Hooke's Law)
+    // 2. Degree-aware spring attraction so hubs have breathing room
     for (const [s, t] of validEdges) {
       const dx = t.x - s.x
       const dy = t.y - s.y
       const dz = t.z - s.z
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.01
-      const displacement = dist - restLength
+      const targetLen = baseRestLength + Math.min(40, (s.degree + t.degree) * 1.1)
+      const displacement = dist - targetLen
       const force = displacement * kSpring * temp
 
       const fx = (dx / dist) * force
@@ -283,41 +286,50 @@ function simulate3DForceLayout(
       t.vz -= fz
     }
 
-    // 3. Centering gravity & position update with velocity damping
+    // 3. Gentle cluster anchor pull + origin centering + damping
     for (const n of simNodes) {
-      const distToCenter = Math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z) + 0.1
-      n.vx -= (n.x / distToCenter) * 0.4
-      n.vy -= (n.y / distToCenter) * 0.4
-      n.vz -= (n.z / distToCenter) * 0.4
+      const anchor = clusterAnchors.get(n.cluster)
+      if (anchor) {
+        n.vx += (anchor.x - n.x) * 0.012 * temp
+        n.vy += (anchor.y - n.y) * 0.012 * temp
+        n.vz += (anchor.z - n.z) * 0.012 * temp
+      }
 
-      n.x += n.vx * 0.5
-      n.y += n.vy * 0.5
-      n.z += n.vz * 0.5
+      n.vx -= n.x * 0.008
+      n.vy -= n.y * 0.008
+      n.vz -= n.z * 0.008
 
-      n.vx *= 0.55
-      n.vy *= 0.55
-      n.vz *= 0.55
+      n.x += n.vx * 0.48
+      n.y += n.vy * 0.48
+      n.z += n.vz * 0.48
+
+      n.vx *= 0.56
+      n.vy *= 0.56
+      n.vz *= 0.56
     }
 
-    temp *= 0.96
+    temp *= 0.975
   }
 
-  // Calculate actual cluster centroid and shift down by -25 units
-  // so the entire 3D neural cluster is vertically centered on screen and clear of the top toolbar
-  let cx = 0, cy = 0, cz = 0
+  // Center at exact bounding-box midpoint so framing is symmetric
+  let minX = Infinity, maxX = -Infinity
+  let minY = Infinity, maxY = -Infinity
+  let minZ = Infinity, maxZ = -Infinity
   for (const n of simNodes) {
-    cx += n.x
-    cy += n.y
-    cz += n.z
+    if (n.x < minX) minX = n.x
+    if (n.x > maxX) maxX = n.x
+    if (n.y < minY) minY = n.y
+    if (n.y > maxY) maxY = n.y
+    if (n.z < minZ) minZ = n.z
+    if (n.z > maxZ) maxZ = n.z
   }
-  const count = Math.max(1, simNodes.length)
-  cx /= count
-  cy /= count
-  cz /= count
+  const cx = simNodes.length ? (minX + maxX) / 2 : 0
+  const cy = simNodes.length ? (minY + maxY) / 2 : 0
+  const cz = simNodes.length ? (minZ + maxZ) / 2 : 0
 
   const result = new Map<string, Vector3>()
   for (const n of simNodes) {
-    result.set(n.id, new Vector3(n.x - cx, n.y - cy - 25, n.z - cz))
+    result.set(n.id, new Vector3(n.x - cx, n.y - cy, n.z - cz))
   }
   return result
 }
@@ -347,12 +359,13 @@ export const KnowledgeGraph3D: Component<{
   let resizeObserver: ResizeObserver | null = null
 
   const nodeMeshes = new Map<string, Mesh>()
+  const hubRings = new Map<string, Mesh>()
   const nodeSprites = new Map<string, Sprite>()
   const haloSprites = new Map<string, Sprite>()
   const nodeDataMap = new Map<string, GraphNode["data"]>()
   const nodePositions = new Map<string, Vector3>()
+  const defaultVisibleLabelIds = new Set<string>()
 
-  // Graph adjacency map for neighborhood highlighting
   const adjacency = new Map<string, Set<string>>()
 
   let edgeLinesMesh: LineSegments | null = null
@@ -361,6 +374,8 @@ export const KnowledgeGraph3D: Component<{
   let edgeIndexMap: { src: string; tgt: string; startIndex: number }[] = []
 
   let hoverNodeId: string | null = null
+  let fitCamPos = new Vector3(0, 20, 380)
+  let fitTarget = new Vector3(0, 14, 0)
 
   let cameraAnimation: {
     startCamPos: Vector3
@@ -371,6 +386,52 @@ export const KnowledgeGraph3D: Component<{
     duration: number
   } | null = null
 
+  function computeFitCamera(positions: Map<string, Vector3>) {
+    if (!camera || !positions.size) {
+      fitCamPos.set(0, 20, 380)
+      fitTarget.set(0, 14, 0)
+      return
+    }
+
+    let minX = Infinity, maxX = -Infinity
+    let minY = Infinity, maxY = -Infinity
+    let minZ = Infinity, maxZ = -Infinity
+
+    for (const pos of positions.values()) {
+      if (pos.x < minX) minX = pos.x
+      if (pos.x > maxX) maxX = pos.x
+      if (pos.y < minY) minY = pos.y
+      if (pos.y > maxY) maxY = pos.y
+      if (pos.z < minZ) minZ = pos.z
+      if (pos.z > maxZ) maxZ = pos.z
+    }
+
+    const spanX = Math.max(80, maxX - minX + 36)
+    const spanY = Math.max(80, maxY - minY + 36)
+    const spanZ = Math.max(80, maxZ - minZ + 36)
+
+    const vFov = (camera.fov * Math.PI) / 180
+    const aspect = Math.max(0.6, camera.aspect || 1.6)
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect)
+
+    const distForY = (spanY / 2) / Math.tan(vFov / 2)
+    const distForX = (spanX / 2) / Math.tan(hFov / 2)
+    // Add generous padding so top/bottom/sides never clip behind toolbar or hint bar
+    const distance = Math.max(distForY, distForX) * 1.32 + spanZ * 0.38
+
+    // Shift camera target slightly up so the whole cluster sits comfortably below the top toolbar
+    const topToolbarOffset = spanY * 0.065
+    fitTarget.set(0, topToolbarOffset, 0)
+    fitCamPos.set(0, topToolbarOffset + distance * 0.08, distance)
+  }
+
+  function applyFitImmediate() {
+    if (!camera || !controls) return
+    camera.position.copy(fitCamPos)
+    controls.target.copy(fitTarget)
+    controls.update()
+  }
+
   function flyToNode(nodeId: string, duration = 850) {
     const pos = nodePositions.get(nodeId)
     if (!pos || !camera || !controls) return
@@ -378,7 +439,7 @@ export const KnowledgeGraph3D: Component<{
     const currentDir = new Vector3().subVectors(camera.position, controls.target).normalize()
     if (currentDir.lengthSq() < 0.001) currentDir.set(0, 0.2, 1).normalize()
 
-    const desiredDistance = 90
+    const desiredDistance = 85
     const targetCamPos = new Vector3().copy(pos).addScaledVector(currentDir, desiredDistance)
 
     cameraAnimation = {
@@ -415,11 +476,11 @@ export const KnowledgeGraph3D: Component<{
     if (!camera || !controls) return
     cameraAnimation = {
       startCamPos: camera.position.clone(),
-      targetCamPos: new Vector3(0, 5, 330),
+      targetCamPos: fitCamPos.clone(),
       startControlsTarget: controls.target.clone(),
-      targetControlsTarget: new Vector3(0, -25, 0),
+      targetControlsTarget: fitTarget.clone(),
       startTime: performance.now(),
-      duration: 750,
+      duration: 700,
     }
     props.onSelectNode?.(null)
   }
@@ -437,8 +498,8 @@ export const KnowledgeGraph3D: Component<{
     const height = containerRef.clientHeight || 600
 
     scene = new Scene()
-    camera = new PerspectiveCamera(52, width / height, 0.1, 3000)
-    camera.position.set(0, 5, 330)
+    camera = new PerspectiveCamera(48, width / height, 0.5, 4000)
+    camera.position.copy(fitCamPos)
 
     renderer = new WebGLRenderer({ antialias: true, alpha: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -450,44 +511,47 @@ export const KnowledgeGraph3D: Component<{
     controls.enableDamping = true
     controls.dampingFactor = 0.06
     controls.rotateSpeed = 0.85
-    controls.zoomSpeed = 1.3
+    controls.zoomSpeed = 1.25
     controls.panSpeed = 0.8
-    controls.minDistance = 15
-    controls.maxDistance = 1200
-    controls.target.set(0, -25, 0)
+    controls.minDistance = 18
+    controls.maxDistance = 1800
+    controls.target.copy(fitTarget)
 
-    // Cinematic deep space neural lighting
-    const ambientLight = new AmbientLight(0xffffff, 1.1)
+    // Refined studio + cyber-neural rim lighting
+    const ambientLight = new AmbientLight(0xffffff, 0.75)
     scene.add(ambientLight)
 
-    const dirLight1 = new DirectionalLight(0xfff8ee, 1.4)
-    dirLight1.position.set(150, 200, 150)
-    scene.add(dirLight1)
+    const keyLight = new DirectionalLight(0xfff7ed, 1.1)
+    keyLight.position.set(180, 240, 200)
+    scene.add(keyLight)
 
-    const dirLight2 = new DirectionalLight(0x60a5fa, 0.9)
-    dirLight2.position.set(-150, -150, -150)
-    scene.add(dirLight2)
+    const rimLight = new DirectionalLight(0x38bdf8, 0.85)
+    rimLight.position.set(-200, -140, -180)
+    scene.add(rimLight)
 
-    // Ambient floating star dust in background
-    const dustCount = 800
+    const coreGlowLight = new PointLight(0xe5a93c, 0.6, 600)
+    coreGlowLight.position.set(0, 0, 0)
+    scene.add(coreGlowLight)
+
+    // Subtle ambient starfield
+    const dustCount = 650
     const dustGeo = new BufferGeometry()
     const dustPositions = new Float32Array(dustCount * 3)
     for (let i = 0; i < dustCount * 3; i += 3) {
-      dustPositions[i] = (Math.random() - 0.5) * 800
-      dustPositions[i + 1] = (Math.random() - 0.5) * 800
-      dustPositions[i + 2] = (Math.random() - 0.5) * 800
+      dustPositions[i] = (Math.random() - 0.5) * 1100
+      dustPositions[i + 1] = (Math.random() - 0.5) * 1100
+      dustPositions[i + 2] = (Math.random() - 0.5) * 1100
     }
     dustGeo.setAttribute("position", new Float32BufferAttribute(dustPositions, 3))
     const dustMat = new PointsMaterial({
       color: 0x94a3b8,
-      size: 1.2,
+      size: 1.1,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.2,
     })
     const dustPoints = new Points(dustGeo, dustMat)
     scene.add(dustPoints)
 
-    // Raycasting for interactive hover and selection
     const raycaster = new Raycaster()
     const mouse = new Vector2()
 
@@ -495,19 +559,22 @@ export const KnowledgeGraph3D: Component<{
       const activeId = targetId || props.selectedNodeId || null
 
       if (!activeId) {
-        // Reset all nodes, halos, and edges to normal
         for (const [id, mesh] of nodeMeshes.entries()) {
           mesh.scale.set(1, 1, 1)
           const mat = mesh.material as MeshStandardMaterial
-          mat.opacity = 1.0
+          mat.opacity = 0.96
+          const ring = hubRings.get(id)
+          if (ring) {
+            ring.scale.set(1, 1, 1)
+            ;(ring.material as MeshBasicMaterial).opacity = 0.45
+          }
         }
         for (const sprite of haloSprites.values()) {
           sprite.visible = true
         }
         for (const [id, sprite] of nodeSprites.entries()) {
-          const data = nodeDataMap.get(id)
-          sprite.visible = Boolean((data?.degree ?? 0) >= 2 || nodeSprites.size <= 55)
-          sprite.scale.set(24, 6, 1)
+          sprite.visible = defaultVisibleLabelIds.has(id)
+          sprite.scale.set(18, 3.4, 1)
         }
         if (edgeColorsAttribute && originalEdgeColors) {
           edgeColorsAttribute.copyArray(originalEdgeColors)
@@ -522,37 +589,43 @@ export const KnowledgeGraph3D: Component<{
         const isSelf = id === activeId
         const isNeighbor = neighbors.has(id)
         const mat = mesh.material as MeshStandardMaterial
+        const ring = hubRings.get(id)
 
         if (isSelf) {
-          mesh.scale.set(1.4, 1.4, 1.4)
+          mesh.scale.set(1.45, 1.45, 1.45)
           mat.opacity = 1.0
+          if (ring) {
+            ring.scale.set(1.5, 1.5, 1.5)
+            ;(ring.material as MeshBasicMaterial).opacity = 0.9
+          }
         } else if (isNeighbor) {
           mesh.scale.set(1.2, 1.2, 1.2)
           mat.opacity = 0.95
+          if (ring) {
+            ring.scale.set(1.2, 1.2, 1.2)
+            ;(ring.material as MeshBasicMaterial).opacity = 0.65
+          }
         } else {
-          mesh.scale.set(0.9, 0.9, 0.9)
-          mat.opacity = 0.2
+          mesh.scale.set(0.85, 0.85, 0.85)
+          mat.opacity = 0.16
+          if (ring) {
+            ring.scale.set(0.85, 0.85, 0.85)
+            ;(ring.material as MeshBasicMaterial).opacity = 0.08
+          }
         }
       }
 
-      // Show labels for self and neighbors, scale selected label up
       for (const [id, sprite] of nodeSprites.entries()) {
         const isSelf = id === activeId
         const isNeighbor = neighbors.has(id)
         sprite.visible = isSelf || isNeighbor
-        if (isSelf) {
-          sprite.scale.set(30, 7.5, 1)
-        } else {
-          sprite.scale.set(24, 6, 1)
-        }
+        sprite.scale.set(isSelf ? 22 : 17, isSelf ? 4.2 : 3.2, 1)
       }
 
-      // Halos
       for (const [id, sprite] of haloSprites.entries()) {
         sprite.visible = id === activeId || neighbors.has(id)
       }
 
-      // Highlight active edges, dim others
       if (edgeColorsAttribute && originalEdgeColors) {
         const currentArr = edgeColorsAttribute.array as Float32Array
         for (const item of edgeIndexMap) {
@@ -561,17 +634,16 @@ export const KnowledgeGraph3D: Component<{
             (item.tgt === activeId && neighbors.has(item.src))
 
           const idx = item.startIndex
-          for (let v = 0; v < 6; v++) {
+          for (let v = 0; v < 2; v++) {
+            const offset = idx * 3 + v * 3
             if (connected) {
-              // Bright golden highlight for active connected edges
-              currentArr[idx + v * 3] = 1.0
-              currentArr[idx + v * 3 + 1] = 0.85
-              currentArr[idx + v * 3 + 2] = 0.25
+              currentArr[offset] = 1.0
+              currentArr[offset + 1] = 0.82
+              currentArr[offset + 2] = 0.28
             } else {
-              // Dim disconnected edges
-              currentArr[idx + v * 3] = originalEdgeColors[idx + v * 3] * 0.15
-              currentArr[idx + v * 3 + 1] = originalEdgeColors[idx + v * 3 + 1] * 0.15
-              currentArr[idx + v * 3 + 2] = originalEdgeColors[idx + v * 3 + 2] * 0.15
+              currentArr[offset] = originalEdgeColors[offset] * 0.12
+              currentArr[offset + 1] = originalEdgeColors[offset + 1] * 0.12
+              currentArr[offset + 2] = originalEdgeColors[offset + 2] * 0.12
             }
           }
         }
@@ -579,7 +651,6 @@ export const KnowledgeGraph3D: Component<{
       }
     }
 
-    // Reactively update highlight and smoothly fly camera when props.selectedNodeId changes
     let lastFlownNodeId: string | null = null
     createEffect(() => {
       const active = props.selectedNodeId || null
@@ -592,7 +663,6 @@ export const KnowledgeGraph3D: Component<{
       }
     })
 
-    // Reactively fly camera to matching node when user types in search
     let lastSearchQuery = ""
     createEffect(() => {
       const q = (props.searchQuery || "").trim().toLowerCase()
@@ -623,7 +693,6 @@ export const KnowledgeGraph3D: Component<{
       mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
       mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
 
-      // 3D Node Dragging logic
       if (draggedNodeId) {
         const moveDist = Math.hypot(e.clientX - downPointerX, e.clientY - downPointerY)
         if (moveDist > 3) {
@@ -632,25 +701,23 @@ export const KnowledgeGraph3D: Component<{
 
         raycaster.setFromCamera(mouse, camera)
         if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
-          // Update sphere mesh
           const mesh = nodeMeshes.get(draggedNodeId)
           if (mesh) mesh.position.copy(planeIntersect)
 
-          // Update recorded position
+          const ring = hubRings.get(draggedNodeId)
+          if (ring) ring.position.copy(planeIntersect)
+
           nodePositions.set(draggedNodeId, planeIntersect.clone())
 
-          // Update text sprite label
           const sprite = nodeSprites.get(draggedNodeId)
           if (sprite && mesh) {
-            const r = (mesh.geometry as SphereGeometry).parameters.radius || 4
-            sprite.position.set(planeIntersect.x, planeIntersect.y - r - 4.5, planeIntersect.z)
+            const r = (mesh.geometry as SphereGeometry).parameters.radius || 2.5
+            sprite.position.set(planeIntersect.x, planeIntersect.y - r - 3.2, planeIntersect.z)
           }
 
-          // Update halo glow sprite
           const halo = haloSprites.get(draggedNodeId)
           if (halo) halo.position.copy(planeIntersect)
 
-          // Update connected edge lines
           if (edgeLinesMesh) {
             const posAttr = edgeLinesMesh.geometry.attributes.position as Float32BufferAttribute
             const arr = posAttr.array as Float32Array
@@ -672,7 +739,6 @@ export const KnowledgeGraph3D: Component<{
         return
       }
 
-      // Normal hover highlighting when not dragging a node
       raycaster.setFromCamera(mouse, camera)
       const meshes = Array.from(nodeMeshes.values())
       const intersects = raycaster.intersectObjects(meshes)
@@ -700,7 +766,7 @@ export const KnowledgeGraph3D: Component<{
     const onPointerDown = (e: MouseEvent) => {
       downPointerX = e.clientX
       downPointerY = e.clientY
-      cameraAnimation = null // User took manual control
+      cameraAnimation = null
 
       if (!containerRef || !camera) return
       const rect = containerRef.getBoundingClientRect()
@@ -719,7 +785,6 @@ export const KnowledgeGraph3D: Component<{
           isDraggingNode = false
           if (controls) controls.enabled = false
 
-          // Create a drag plane facing the camera coplanar with the node
           const nodePos = nodePositions.get(hitId)!
           const camDir = new Vector3()
           camera.getWorldDirection(camDir).negate()
@@ -743,7 +808,6 @@ export const KnowledgeGraph3D: Component<{
     const onClick = (e: MouseEvent) => {
       if (!containerRef || !camera) return
 
-      // If user dragged a node or dragged to orbit (> 5px movement), ignore click
       const dragDist = Math.hypot(e.clientX - downPointerX, e.clientY - downPointerY)
       if (dragDist > 5 || isDraggingNode) {
         isDraggingNode = false
@@ -763,7 +827,6 @@ export const KnowledgeGraph3D: Component<{
         const hit = intersects[0].object as Mesh
         const nodeId = hit.userData.nodeId
         if (nodeId && nodeDataMap.has(nodeId)) {
-          // If already selected, clicking it again toggles and deselects!
           if (props.selectedNodeId === nodeId) {
             props.onSelectNode?.(null)
             updateHighlight(null)
@@ -774,7 +837,6 @@ export const KnowledgeGraph3D: Component<{
           }
         }
       } else {
-        // Tapped empty background in 3D -> deselect!
         props.onSelectNode?.(null)
         updateHighlight(null)
       }
@@ -785,14 +847,12 @@ export const KnowledgeGraph3D: Component<{
     containerRef.addEventListener("mouseup", onPointerUp)
     containerRef.addEventListener("click", onClick)
 
-    // Animation Loop
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate)
 
       if (cameraAnimation && camera && controls) {
         const elapsed = performance.now() - cameraAnimation.startTime
         const t = Math.min(1, elapsed / cameraAnimation.duration)
-        // Smooth quintic ease-in-out
         const ease = t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2
 
         camera.position.lerpVectors(cameraAnimation.startCamPos, cameraAnimation.targetCamPos, ease)
@@ -805,13 +865,16 @@ export const KnowledgeGraph3D: Component<{
 
       if (controls) {
         controls.autoRotate = Boolean(props.isAutoRotating) && !cameraAnimation
-        controls.autoRotateSpeed = 1.0
+        controls.autoRotateSpeed = 0.85
         controls.update()
       }
 
-      // Slow celestial rotation of background dust
-      dustPoints.rotation.y += 0.0003
-      dustPoints.rotation.x += 0.00015
+      // Subtle orbital drift on hub rings and starfield
+      for (const ring of hubRings.values()) {
+        ring.rotation.z += 0.004
+      }
+      dustPoints.rotation.y += 0.00022
+      dustPoints.rotation.x += 0.0001
 
       if (renderer && scene && camera) {
         renderer.render(scene, camera)
@@ -819,7 +882,6 @@ export const KnowledgeGraph3D: Component<{
     }
     animate()
 
-    // Resize handling
     resizeObserver = new ResizeObserver(() => {
       if (!containerRef || !renderer || !camera) return
       const w = containerRef.clientWidth || 800
@@ -844,20 +906,21 @@ export const KnowledgeGraph3D: Component<{
     })
   })
 
-  // Build / update 3D graph scene with organic 3D force simulation
+  // Build / update 3D graph scene
   createEffect(() => {
-    if (!scene) return
+    const currentScene = scene
+    if (!currentScene) return
 
     const data = props.data
     const dark = props.isDark()
     const filter = props.activeFilter || "all"
 
-    // Background color: Deep Obsidian space in dark mode, crisp paper in light mode
-    scene.background = new Color(dark ? 0x070503 : 0xfaf8f5)
+    const bgHex = dark ? 0x060504 : 0xf9f6f1
+    currentScene.background = new Color(bgHex)
+    currentScene.fog = new FogExp2(bgHex, dark ? 0.00085 : 0.00055)
 
-    // Clean up previous elements
     for (const mesh of nodeMeshes.values()) {
-      scene.remove(mesh)
+      currentScene.remove(mesh)
       mesh.geometry.dispose()
       if (Array.isArray(mesh.material)) {
         mesh.material.forEach((m) => m.dispose())
@@ -867,24 +930,32 @@ export const KnowledgeGraph3D: Component<{
     }
     nodeMeshes.clear()
 
+    for (const ring of hubRings.values()) {
+      currentScene.remove(ring)
+      ring.geometry.dispose()
+      ;(ring.material as MeshBasicMaterial).dispose()
+    }
+    hubRings.clear()
+
     for (const sprite of nodeSprites.values()) {
-      scene.remove(sprite)
+      currentScene.remove(sprite)
       sprite.material.dispose()
     }
     nodeSprites.clear()
 
     for (const halo of haloSprites.values()) {
-      scene.remove(halo)
+      currentScene.remove(halo)
       halo.material.dispose()
     }
     haloSprites.clear()
 
     nodeDataMap.clear()
     nodePositions.clear()
+    defaultVisibleLabelIds.clear()
     adjacency.clear()
 
     if (edgeLinesMesh) {
-      scene.remove(edgeLinesMesh)
+      currentScene.remove(edgeLinesMesh)
       edgeLinesMesh.geometry.dispose()
       ;(edgeLinesMesh.material as LineBasicMaterial).dispose()
       edgeLinesMesh = null
@@ -895,14 +966,12 @@ export const KnowledgeGraph3D: Component<{
 
     if (!data.nodes.length) return
 
-    // Filter nodes by category/kind filter (search highlights & smoothly flies camera)
     const filteredNodes = data.nodes.filter((node) => {
       return filter === "all" || node.data.kind === filter
     })
 
     const visibleNodeIds = new Set(filteredNodes.map((n) => n.data.id))
 
-    // Build adjacency mapping
     for (const node of filteredNodes) {
       adjacency.set(node.data.id, new Set<string>())
     }
@@ -913,68 +982,92 @@ export const KnowledgeGraph3D: Component<{
       }
     }
 
-    // Run 3D Organic Force Simulation (clustering, hub-and-spoke starbursts)
-    const simulatedPositions = simulate3DForceLayout(filteredNodes, data.edges, 110)
+    // Pick only the top hub nodes for default labels to prevent visual clutter
+    const sortedByDegree = [...filteredNodes].sort(
+      (a, b) => (b.data.degree ?? 0) - (a.data.degree ?? 0),
+    )
+    const maxDefaultLabels = filteredNodes.length <= 28 ? filteredNodes.length : 14
+    for (let i = 0; i < Math.min(maxDefaultLabels, sortedByDegree.length); i++) {
+      defaultVisibleLabelIds.add(sortedByDegree[i].data.id)
+    }
 
-    // Render 3D Spheres & Glowing Hubs
+    const simulatedPositions = simulate3DForceLayout(filteredNodes, data.edges, 140)
+
     filteredNodes.forEach((node) => {
       nodeDataMap.set(node.data.id, node.data)
       const pos = simulatedPositions.get(node.data.id) || new Vector3()
       nodePositions.set(node.data.id, pos)
 
       const degree = node.data.degree ?? 0
-      const clusterKey = node.data.directory || node.data.kind || "root"
+      const clusterKey = node.data.package || node.data.kind || "root"
       const colorHex = getClusterColor(clusterKey, node.data.kind)
 
-      // Radius scaling matching the image:
-      // Hubs are prominent (5.5 - 7.5), medium nodes (3.0 - 4.5), satellites (1.8 - 2.5)
-      const baseRadius = Math.max(2.0, Math.min(7.2, 2.0 + degree * 0.45))
+      // Sleek, crisp node sizing instead of oversized plastic balls
+      const baseRadius = Math.max(1.2, Math.min(3.8, 1.2 + Math.sqrt(degree) * 0.55))
 
-      const sphereGeo = new SphereGeometry(baseRadius, 24, 24)
+      const sphereGeo = new SphereGeometry(baseRadius, 28, 28)
       const sphereMat = new MeshStandardMaterial({
         color: colorHex,
         emissive: colorHex,
-        emissiveIntensity: dark ? 0.65 : 0.45,
-        roughness: 0.2,
-        metalness: 0.35,
+        emissiveIntensity: dark ? 0.55 : 0.35,
+        roughness: 0.35,
+        metalness: 0.18,
         transparent: true,
-        opacity: 1.0,
+        opacity: 0.96,
       })
 
       const mesh = new Mesh(sphereGeo, sphereMat)
       mesh.position.copy(pos)
       mesh.userData = { nodeId: node.data.id }
-      scene.add(mesh)
+      currentScene.add(mesh)
       nodeMeshes.set(node.data.id, mesh)
 
-      // Soft glowing aura for major hubs (degree >= 3)
+      // Orbital tech ring for major hubs
+      if (degree >= 4) {
+        const ringGeo = new TorusGeometry(baseRadius * 1.6, 0.14, 12, 48)
+        const ringMat = new MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: dark ? 0.45 : 0.35,
+        })
+        const ring = new Mesh(ringGeo, ringMat)
+        ring.position.copy(pos)
+        ring.rotation.x = Math.PI * 0.38
+        ring.rotation.y = (pos.x % 3) * 0.4
+        currentScene.add(ring)
+        hubRings.set(node.data.id, ring)
+      }
+
+      // Soft luminous aura for hubs
       if (degree >= 3) {
         const glowTex = createGlowTexture(colorHex)
         const glowMat = new SpriteMaterial({
           map: glowTex,
           transparent: true,
-          opacity: dark ? 0.55 : 0.35,
+          opacity: dark ? 0.48 : 0.25,
           blending: AdditiveBlending,
           depthWrite: false,
         })
         const haloSprite = new Sprite(glowMat)
-        const haloScale = baseRadius * 3.8
+        const haloScale = baseRadius * 4.4
         haloSprite.scale.set(haloScale, haloScale, 1)
         haloSprite.position.copy(pos)
-        scene.add(haloSprite)
+        currentScene.add(haloSprite)
         haloSprites.set(node.data.id, haloSprite)
       }
 
-      // Billboard Text Label with high-contrast pill badge
-      const sprite = createTextSprite(node.data.label, dark)
-      sprite.position.set(pos.x, pos.y - baseRadius - 4.5, pos.z)
-      // Hubs and key nodes show label by default, others show on hover/select
-      sprite.visible = degree >= 2 || filteredNodes.length <= 55
-      scene.add(sprite)
+      const sprite = createTextSprite(node.data.label, colorHex, dark)
+      sprite.position.set(pos.x, pos.y - baseRadius - 3.2, pos.z)
+      sprite.visible = defaultVisibleLabelIds.has(node.data.id)
+      currentScene.add(sprite)
       nodeSprites.set(node.data.id, sprite)
     })
 
-    // Render 3D Neural Edges with Vertex Colors
+    // Auto-frame camera to fit the entire 3D graph cleanly without clipping
+    computeFitCamera(nodePositions)
+    applyFitImmediate()
+
+    // Render 3D Neural Edges with subdued vertex colors
     const linePositions: number[] = []
     const lineColors: number[] = []
     edgeIndexMap = []
@@ -986,24 +1079,22 @@ export const KnowledgeGraph3D: Component<{
         const srcPos = nodePositions.get(srcId)
         const tgtPos = nodePositions.get(tgtId)
         if (srcPos && tgtPos) {
-          const startIndex = linePositions.length
+          const startIndex = linePositions.length / 3
           edgeIndexMap.push({ src: srcId, tgt: tgtId, startIndex })
 
           linePositions.push(srcPos.x, srcPos.y, srcPos.z)
           linePositions.push(tgtPos.x, tgtPos.y, tgtPos.z)
 
-          // Edge color blends subtly between source and target clusters
           const srcNode = nodeDataMap.get(srcId)
           const tgtNode = nodeDataMap.get(tgtId)
           const c1 = new Color(
-            getClusterColor(srcNode?.directory || "root", srcNode?.kind),
+            getClusterColor(srcNode?.package || "root", srcNode?.kind),
           )
           const c2 = new Color(
-            getClusterColor(tgtNode?.directory || "root", tgtNode?.kind),
+            getClusterColor(tgtNode?.package || "root", tgtNode?.kind),
           )
 
-          // Subdued opacity tint for lines like the reference image
-          const blendFactor = dark ? 0.55 : 0.4
+          const blendFactor = dark ? 0.45 : 0.35
           lineColors.push(c1.r * blendFactor, c1.g * blendFactor, c1.b * blendFactor)
           lineColors.push(c2.r * blendFactor, c2.g * blendFactor, c2.b * blendFactor)
         }
@@ -1020,18 +1111,17 @@ export const KnowledgeGraph3D: Component<{
       const lineMat = new LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: dark ? 0.6 : 0.75,
+        opacity: dark ? 0.34 : 0.45,
         depthWrite: false,
       })
       edgeLinesMesh = new LineSegments(lineGeo, lineMat)
-      scene.add(edgeLinesMesh)
+      currentScene.add(edgeLinesMesh)
     }
   })
 
   return (
     <div class="relative w-full h-full select-none overflow-hidden">
       <div ref={containerRef} class="w-full h-full cursor-grab active:cursor-grabbing" />
-      {/* 3D Neural Axis Helper Hint */}
       <div
         class="absolute bottom-3 left-4 z-10 pointer-events-none flex items-center gap-2 text-[10px] font-mono px-2.5 py-1 rounded-lg border backdrop-blur-md shadow-lg"
         classList={{
@@ -1039,7 +1129,7 @@ export const KnowledgeGraph3D: Component<{
           "bg-[#faf6f0]/90 text-[#475569] border-[#ded3c3]": !props.isDark(),
         }}
       >
-        <span class="inline-block w-2 h-2 rounded-full bg-[#4ade80] animate-pulse" />
+        <span class="inline-block w-2 h-2 rounded-full bg-[#34d399] animate-pulse" />
         <span>Drag: 3D Orbit</span>
         <span>·</span>
         <span>Scroll: Zoom</span>
